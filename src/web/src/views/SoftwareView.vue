@@ -1,0 +1,133 @@
+<template>
+  <div v-if="software">
+    <div class="topbar">
+      <div class="brand">
+        <button class="btn ghost" @click="$router.push('/')">返回目录</button>
+        <h1>{{ software.name }}</h1>
+        <p>{{ software.summary || "暂无简介" }}</p>
+      </div>
+      <div class="actions">
+        <span v-if="software.archived" class="badge archived">已归档</span>
+        <button v-if="manage" class="btn" @click="$router.push(`/software/${software.id}/edit`)">编辑软件</button>
+        <button v-if="manage" class="btn primary" @click="$router.push(`/software/${software.id}/releases/new`)">发布新版本</button>
+      </div>
+    </div>
+
+    <section v-if="software.latest" class="panel" style="margin-bottom: 16px">
+      <div class="row">
+        <span class="badge published">当前最新</span>
+        <strong>v{{ software.latest.version }}</strong>
+        <span class="muted">{{ formatDate(software.latest.releasedAt) }}</span>
+      </div>
+      <DownloadList :artifacts="software.latest.artifacts" />
+    </section>
+
+    <section class="panel">
+      <div v-if="visibleReleases.length === 0" class="empty">暂无已发布版本</div>
+      <article v-for="item in visibleReleases" :key="item.id" class="release">
+        <div class="row" style="justify-content: space-between">
+          <div class="row">
+            <h2>v{{ item.version }}</h2>
+            <span class="badge" :class="item.status">{{ item.status === "published" ? "已发布" : "草稿" }}</span>
+            <span class="muted">{{ formatDate(item.releasedAt) }}</span>
+          </div>
+          <div v-if="manage" class="actions">
+            <button class="btn" @click="$router.push(`/software/${software.id}/releases/${item.id}/edit`)">编辑</button>
+            <button v-if="item.status !== 'published'" class="btn primary" @click="publish(item)">发布</button>
+            <button v-else class="btn" @click="unpublish(item)">撤回</button>
+            <button v-if="admin" class="btn danger" @click="remove(item)">删除</button>
+          </div>
+        </div>
+        <div v-for="group in item.notes" :key="group.title" class="group">
+          <h4>{{ group.title }}</h4>
+          <div class="markdown" v-html="renderHtml(group.html)"></div>
+        </div>
+        <div v-if="showInternal && hasInternalNotes(item)" class="internal-block">
+          <div class="row">
+            <span class="badge internal">仅发布人可见</span>
+            <strong>内部更新内容</strong>
+          </div>
+          <div v-for="group in item.internalNotes" :key="`internal-${group.title}`" class="group">
+            <h4>{{ group.title }}</h4>
+            <div class="markdown" v-html="renderHtml(group.html)"></div>
+          </div>
+        </div>
+        <DownloadList :artifacts="item.artifacts" />
+      </article>
+    </section>
+  </div>
+  <div v-else class="empty">加载中…</div>
+</template>
+
+<script setup>
+import { computed, onMounted, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import DownloadList from "../components/DownloadList.vue";
+import { api, assetUrl } from "../api.js";
+import { confirmAction, notify } from "../host.js";
+import { canManage, isAdmin, session } from "../session.js";
+import { formatDate } from "../utils.js";
+
+const route = useRoute();
+const router = useRouter();
+const software = ref(null);
+const manage = computed(() => canManage());
+const admin = computed(() => isAdmin());
+const showInternal = computed(() => Boolean(session.user?.isPublisher) && !session.preview);
+
+function hasInternalNotes(item) {
+  return (item.internalNotes || []).some((group) => String(group.content || "").trim());
+}
+const visibleReleases = computed(() => {
+  const list = software.value?.releases || [];
+  if (session.preview || !manage.value) return list.filter((item) => item.status === "published");
+  return list;
+});
+
+function renderHtml(html) {
+  return String(html || "").replace(/(src|href)="(\/uploads\/[^"]+)"/g, (_m, attr, url) => `${attr}="${assetUrl(url)}"`);
+}
+
+async function load() {
+  try {
+    software.value = await api(`/api/software/${route.params.id}`);
+  } catch (error) {
+    await notify("error", error.message);
+    router.push("/");
+  }
+}
+
+async function publish(item) {
+  try {
+    await api(`/api/releases/${item.id}/publish`, { method: "POST" });
+    await notify("success", "版本已发布");
+    await load();
+  } catch (error) {
+    await notify("error", error.message);
+  }
+}
+
+async function unpublish(item) {
+  if (!(await confirmAction("撤回版本", "撤回后普通成员将无法看到该版本。"))) return;
+  try {
+    await api(`/api/releases/${item.id}/unpublish`, { method: "POST" });
+    await notify("success", "已撤回为草稿");
+    await load();
+  } catch (error) {
+    await notify("error", error.message);
+  }
+}
+
+async function remove(item) {
+  if (!(await confirmAction("删除版本", `确定删除 v${item.version} 吗？此操作不可恢复。`))) return;
+  try {
+    await api(`/api/releases/${item.id}`, { method: "DELETE" });
+    await notify("success", "版本已删除");
+    await load();
+  } catch (error) {
+    await notify("error", error.message);
+  }
+}
+
+onMounted(load);
+</script>

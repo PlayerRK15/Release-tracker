@@ -1,0 +1,14 @@
+services:
+  release-tracker:
+    image: "dootask/release-tracker:${APP_VERSION}"
+    restart: unless-stopped
+    environment:
+      - TZ=${TIMEZONE:-PRC}
+      - APP_ID=${APP_ID}
+      - DOOTASK_SERVER=http://nginx
+      - DATA_DIR=/app/data
+    volumes:
+      - release-tracker-data:/app/data
+
+volumes:
+  release-tracker-data:

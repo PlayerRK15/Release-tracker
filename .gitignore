@@ -1,0 +1,10 @@
+node_modules
+src/node_modules
+src/dist
+src/data
+data
+dist-package
+*.log
+.DS_Store
+.env
+.env.local

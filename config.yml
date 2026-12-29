@@ -1,0 +1,11 @@
+name:
+  en: Release Center
+  zh: 发布中心
+description:
+  en: Manage internal software releases, changelogs, and installer links.
+  zh: 管理内部软件发布、图文更新说明和安装包下载链接。
+author: Release Tracker
+website: https://www.dootask.com/
+tags:
+  - 发布
+  - 版本

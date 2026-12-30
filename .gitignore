@@ -4,6 +4,12 @@ src/dist
 src/data
 data
 dist-package
+1.0.0/app
+1.0.1/app
+1.0.2/app
+1.0.3/app
+1.0.4/app
+1.0.5/app
 *.log
 .DS_Store
 .env

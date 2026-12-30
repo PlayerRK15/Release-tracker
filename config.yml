@@ -9,3 +9,12 @@ website: https://www.dootask.com/
 tags:
   - 发布
   - 版本
+
+# 应用指令：规范文件优先从版本目录解析，调用目标为 release-tracker 服务。
+openapi:
+  file: ./openapi.yaml
+  service: release-tracker
+  port: 3000
+  path: /openapi.json
+
+knowledge_base: ./ai-kb

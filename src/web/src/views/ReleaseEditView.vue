@@ -6,7 +6,7 @@
           <h1>{{ isNew ? "新建版本" : "编辑版本" }}</h1>
           <p>编写图文说明并填写各平台安装包链接</p>
         </div>
-        <button class="btn ghost" @click="goBack">返回</button>
+        <button class="btn" @click="goBack">返回</button>
       </div>
       <div class="row">
         <div class="field" style="flex: 1">
@@ -30,11 +30,7 @@
           <input v-model="group.title" class="plain-input" style="max-width: 200px" />
           <button class="btn ghost" @click="form.notes.splice(index, 1)">删除分组</button>
         </div>
-        <textarea v-model="group.content" placeholder="支持 Markdown，可插入图片"></textarea>
-        <div class="row">
-          <input type="file" accept="image/*" @change="(event) => insertImage(event, group)" />
-        </div>
-        <div class="markdown" v-html="preview(group.content)"></div>
+        <NoteEditor v-model="group.content" />
       </div>
     </div>
 
@@ -52,11 +48,7 @@
           <input v-model="group.title" class="plain-input" style="max-width: 200px" />
           <button class="btn ghost" @click="form.internalNotes.splice(index, 1)">删除分组</button>
         </div>
-        <textarea v-model="group.content" placeholder="支持 Markdown，可插入图片"></textarea>
-        <div class="row">
-          <input type="file" accept="image/*" @change="(event) => insertImage(event, group)" />
-        </div>
-        <div class="markdown" v-html="preview(group.content)"></div>
+        <NoteEditor v-model="group.content" />
       </div>
     </div>
 
@@ -90,8 +82,8 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { marked } from "marked";
-import { api, uploadImage } from "../api.js";
+import NoteEditor from "../components/NoteEditor.vue";
+import { api } from "../api.js";
 import { notify } from "../host.js";
 import { canManage } from "../session.js";
 import { ARCHES, PLATFORMS, defaultInternalNotes, defaultNotes, emptyArtifact, todayInput } from "../utils.js";
@@ -118,22 +110,6 @@ function addGroup() {
 
 function addInternalGroup() {
   form.internalNotes.push({ title: "内部说明", content: "" });
-}
-
-function preview(content) {
-  return marked.parse(content || "", { breaks: true });
-}
-
-async function insertImage(event, group) {
-  const file = event.target.files?.[0];
-  event.target.value = "";
-  if (!file) return;
-  try {
-    const result = await uploadImage(file);
-    group.content = `${group.content || ""}\n\n![说明图片](${result.url})\n`;
-  } catch (error) {
-    await notify("error", error.message);
-  }
 }
 
 async function save(publish) {

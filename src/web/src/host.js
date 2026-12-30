@@ -46,18 +46,34 @@ export async function confirmAction(title, message) {
   return window.confirm(`${title}\n${message}`);
 }
 
+function normalizePickedUsers(users) {
+  return (Array.isArray(users) ? users : [])
+    .map((item) => {
+      if (typeof item === "number" || typeof item === "string") {
+        return { userid: Number(item) };
+      }
+      const userid = Number(item?.userid ?? item?.id);
+      return {
+        userid,
+        nickname: item?.nickname || item?.name || "",
+      };
+    })
+    .filter((item) => Number.isInteger(item.userid) && item.userid > 0);
+}
+
 export async function pickUsers(selected = []) {
   if (session.hosted) {
-    const result = await selectUsers({ selected, title: "选择发布人" });
-    return result.users || [];
+    try {
+      const result = await selectUsers({ selected, title: "选择发布人" });
+      return normalizePickedUsers(result?.users);
+    } catch (error) {
+      if (error?.code === "cancelled" || error?.code === "canceled") return null;
+      throw error;
+    }
   }
   const raw = window.prompt("输入发布人用户 ID，多个用逗号分隔", selected.join(","));
   if (raw == null) return null;
-  return raw
-    .split(",")
-    .map((item) => Number(item.trim()))
-    .filter((id) => Number.isInteger(id) && id > 0)
-    .map((userid) => ({ userid, nickname: `用户 ${userid}` }));
+  return normalizePickedUsers(raw.split(",").map((item) => item.trim()));
 }
 
 export async function bootHost() {

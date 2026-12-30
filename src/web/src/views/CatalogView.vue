@@ -1,21 +1,22 @@
 <template>
   <div>
-    <div class="topbar">
-      <div class="brand">
+    <div class="catalog-bar">
+      <div v-if="!session.hosted" class="brand">
         <h1>发布中心</h1>
         <p>查看各软件版本说明与安装包</p>
       </div>
+      <input v-model="keyword" class="search" placeholder="搜索软件名称" @input="load" />
       <div class="actions">
-        <button v-if="session.user?.isPublisher" class="btn" @click="session.preview = !session.preview">
+        <button v-if="session.user?.isPublisher" class="btn" type="button" @click="togglePreview">
           {{ session.preview ? "退出预览" : "成员预览" }}
         </button>
-        <button v-if="admin" class="btn" @click="$router.push('/settings')">发布人设置</button>
-        <button v-if="manage" class="btn primary" @click="$router.push('/software/new')">新增软件</button>
+        <button v-if="admin" class="btn" type="button" @click="openSettings">发布人设置</button>
+        <button v-if="manage" class="btn primary" type="button" @click="$router.push('/software/new')">新增软件</button>
       </div>
     </div>
 
-    <div class="toolbar" style="margin-bottom: 16px">
-      <input v-model="keyword" class="search" placeholder="搜索软件名称" @input="load" />
+    <div v-if="session.preview" class="preview-banner">
+      正在以普通成员视角预览，草稿、归档和内部说明已隐藏。
     </div>
 
     <div v-if="loading" class="empty">加载中…</div>
@@ -42,11 +43,13 @@
 
 <script setup>
 import { computed, onMounted, ref } from "vue";
-import { api, assetUrl } from "../api.js";
+import { useRouter } from "vue-router";
+import { api, assetUrl, withPreview } from "../api.js";
 import { notify } from "../host.js";
 import { canManage, isAdmin, session } from "../session.js";
 import { formatDate } from "../utils.js";
 
+const router = useRouter();
 const items = ref([]);
 const keyword = ref("");
 const loading = ref(true);
@@ -57,15 +60,23 @@ async function load() {
   loading.value = true;
   try {
     const q = keyword.value.trim();
-    items.value = await api(`/api/software${q ? `?q=${encodeURIComponent(q)}` : ""}`);
-    if (session.preview) {
-      items.value = items.value.filter((item) => !item.archived);
-    }
+    const path = `/api/software${q ? `?q=${encodeURIComponent(q)}` : ""}`;
+    items.value = await api(withPreview(path));
   } catch (error) {
     await notify("error", error.message);
   } finally {
     loading.value = false;
   }
+}
+
+async function togglePreview() {
+  session.preview = !session.preview;
+  await load();
+}
+
+function openSettings() {
+  session.preview = false;
+  router.push("/settings");
 }
 
 onMounted(load);

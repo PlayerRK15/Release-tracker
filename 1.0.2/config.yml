@@ -1,0 +1,28 @@
+require_version:
+  version: ">= 1.11.0"
+  reason:
+    en: Requires the new app window and app token support
+    zh: 需要主程序的新版应用窗口和应用令牌
+
+menu_items:
+  - key: home
+    location: application
+    label:
+      en: Release Center
+      zh: 发布中心
+    url: "apps/release-tracker/?theme={system_theme}&lang={system_lang}"
+    presentation: page
+    chrome: default
+    popout: true
+    visible_to: all
+    background:
+      light: "#F2F3F5"
+      dark: "#0F0F11"
+
+openapi:
+  file: ./openapi.yaml
+  service: release-tracker
+  port: 3000
+  path: /openapi.json
+
+knowledge_base: ./ai-kb

@@ -1,30 +1,9 @@
-import sanitizeHtml from "sanitize-html";
-import { marked } from "marked";
+import { renderMarkdown } from "./notes-markdown.js";
 
-const ALLOWED_TAGS = [
-  "h1", "h2", "h3", "h4", "p", "br", "hr",
-  "ul", "ol", "li", "blockquote", "pre", "code",
-  "strong", "em", "b", "i", "u", "a", "img",
-  "table", "thead", "tbody", "tr", "th", "td",
-];
+export { renderMarkdown };
 
 export function sanitizeMarkdown(input) {
   return String(input || "").replace(/\u0000/g, "").slice(0, 50_000);
-}
-
-export function renderMarkdown(markdown) {
-  const html = marked.parse(sanitizeMarkdown(markdown), { async: false, gfm: true, breaks: true });
-  return sanitizeHtml(html, {
-    allowedTags: ALLOWED_TAGS,
-    allowedAttributes: {
-      a: ["href", "title", "target", "rel"],
-      img: ["src", "alt", "title"],
-    },
-    allowedSchemes: ["http", "https", "data"],
-    transformTags: {
-      a: sanitizeHtml.simpleTransform("a", { rel: "noopener noreferrer", target: "_blank" }),
-    },
-  });
 }
 
 export function isHttpUrl(value) {

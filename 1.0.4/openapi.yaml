@@ -1,0 +1,361 @@
+openapi: 3.0.3
+info:
+  title: 发布中心
+  version: 1.0.4
+  description: 查询和编辑内部软件发布、公开/内部更新说明与安装包链接。调用身份为当前用户，后端按发布人和管理员权限鉴权。
+servers:
+  - url: /
+tags:
+  - name: query
+    description: 查询
+  - name: edit
+    description: 编辑
+paths:
+  /api/me:
+    get:
+      operationId: getMe
+      tags: [query]
+      summary: 获取当前用户和角色
+      x-doo-cli-name: me
+      responses:
+        "200":
+          description: 当前用户
+  /api/software:
+    get:
+      operationId: listSoftware
+      tags: [query]
+      summary: 列出软件
+      x-doo-cli-name: software-list
+      parameters:
+        - in: query
+          name: q
+          schema:
+            type: string
+          description: 按名称或简介搜索
+      responses:
+        "200":
+          description: 软件列表
+    post:
+      operationId: createSoftware
+      tags: [edit]
+      summary: 新增软件
+      x-doo-cli-name: software-create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SoftwareInput"
+      responses:
+        "201":
+          description: 已创建
+  /api/software/{id}:
+    get:
+      operationId: getSoftware
+      tags: [query]
+      summary: 获取软件详情和版本列表
+      x-doo-cli-name: software-get
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+          description: 软件 ID
+      responses:
+        "200":
+          description: 软件详情
+    patch:
+      operationId: updateSoftware
+      tags: [edit]
+      summary: 编辑软件档案
+      x-doo-cli-name: software-update
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+          description: 软件 ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SoftwarePatch"
+      responses:
+        "200":
+          description: 已更新
+  /api/software/{id}/releases:
+    post:
+      operationId: createRelease
+      tags: [edit]
+      summary: 新建版本草稿
+      description: notes、internalNotes、artifacts 为复杂结构，请用 --data 传完整 JSON。
+      x-doo-cli-name: release-create
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+          description: 软件 ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReleaseInput"
+      responses:
+        "201":
+          description: 已创建草稿
+  /api/releases/{id}:
+    get:
+      operationId: getRelease
+      tags: [query]
+      summary: 获取版本详情
+      x-doo-cli-name: release-get
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+          description: 版本 ID
+      responses:
+        "200":
+          description: 版本详情
+    patch:
+      operationId: updateRelease
+      tags: [edit]
+      summary: 编辑版本说明、内部内容和安装包链接
+      description: 可更新 version、releasedAt、notes、internalNotes、artifacts。复杂字段请用 --data。
+      x-doo-cli-name: release-update
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+          description: 版本 ID
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReleasePatch"
+      responses:
+        "200":
+          description: 已更新
+    delete:
+      operationId: deleteRelease
+      tags: [edit]
+      summary: 删除版本（仅系统管理员）
+      x-doo-cli-name: release-delete
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+          description: 版本 ID
+      responses:
+        "200":
+          description: 已删除
+  /api/releases/{id}/publish:
+    post:
+      operationId: publishRelease
+      tags: [edit]
+      summary: 发布版本
+      x-doo-cli-name: release-publish
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+          description: 版本 ID
+      responses:
+        "200":
+          description: 已发布
+  /api/releases/{id}/unpublish:
+    post:
+      operationId: unpublishRelease
+      tags: [edit]
+      summary: 撤回版本为草稿
+      x-doo-cli-name: release-unpublish
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+          description: 版本 ID
+      responses:
+        "200":
+          description: 已撤回
+  /api/publishers:
+    get:
+      operationId: listPublishers
+      tags: [query]
+      summary: 列出指定发布人（仅系统管理员）
+      x-doo-cli-name: publisher-list
+      responses:
+        "200":
+          description: 发布人列表
+    put:
+      operationId: updatePublishers
+      tags: [edit]
+      summary: 覆盖指定发布人名单（仅系统管理员）
+      x-doo-cli-name: publisher-update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                userids:
+                  type: array
+                  items:
+                    type: integer
+      responses:
+        "200":
+          description: 已更新
+  /api/uploads/image:
+    post:
+      operationId: uploadImage
+      tags: [edit]
+      summary: 上传说明图片
+      x-doo-cli-name: image-upload
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "201":
+          description: 上传成功
+  /api/health:
+    get:
+      operationId: health
+      summary: 健康检查
+      x-doo-cli: false
+      responses:
+        "200":
+          description: ok
+components:
+  parameters:
+    SoftwareId:
+      in: path
+      name: id
+      required: true
+      schema:
+        type: integer
+      description: 软件 ID
+    ReleaseId:
+      in: path
+      name: id
+      required: true
+      schema:
+        type: integer
+      description: 版本 ID
+  schemas:
+    NoteGroup:
+      type: object
+      properties:
+        title:
+          type: string
+        content:
+          type: string
+          description: Markdown 文本，可包含图片
+    Artifact:
+      type: object
+      required: [url]
+      properties:
+        platform:
+          type: string
+          enum: [windows, macos, linux, android, ios, other]
+        arch:
+          type: string
+          enum: [universal, x64, arm64, x86]
+        label:
+          type: string
+        url:
+          type: string
+          description: http 或 https 下载地址
+        sizeBytes:
+          type: integer
+        sha256:
+          type: string
+    SoftwareInput:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        summary:
+          type: string
+        icon:
+          type: string
+        slug:
+          type: string
+    SoftwarePatch:
+      type: object
+      properties:
+        name:
+          type: string
+        summary:
+          type: string
+        icon:
+          type: string
+        slug:
+          type: string
+        archived:
+          type: boolean
+          description: 仅系统管理员可归档或恢复
+    ReleaseInput:
+      type: object
+      required: [version]
+      properties:
+        version:
+          type: string
+        releasedAt:
+          type: string
+        notes:
+          type: array
+          items:
+            $ref: "#/components/schemas/NoteGroup"
+        internalNotes:
+          type: array
+          description: 仅发布人和管理员可见
+          items:
+            $ref: "#/components/schemas/NoteGroup"
+        artifacts:
+          type: array
+          items:
+            $ref: "#/components/schemas/Artifact"
+    ReleasePatch:
+      type: object
+      properties:
+        version:
+          type: string
+        releasedAt:
+          type: string
+        notes:
+          type: array
+          items:
+            $ref: "#/components/schemas/NoteGroup"
+        internalNotes:
+          type: array
+          items:
+            $ref: "#/components/schemas/NoteGroup"
+        artifacts:
+          type: array
+          items:
+            $ref: "#/components/schemas/Artifact"

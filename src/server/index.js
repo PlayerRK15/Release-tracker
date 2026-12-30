@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,8 +14,10 @@ import {
   requireUser,
   seedDevPublisher,
 } from "./auth.js";
-import { isHttpUrl, sanitizeMarkdown, slugify } from "./sanitize.js";
+import { compareVersion, isHttpUrl, sanitizeMarkdown, slugify } from "./sanitize.js";
+import { decodeImageData, fetchImageBuffer, saveImageBuffer } from "./upload-image.js";
 import { listReleases, serializeRelease, serializeSoftware } from "./serialize.js";
+import { buildReleaseHtml, safeFilename } from "./export-html.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(__dirname, "../dist");
@@ -31,16 +32,10 @@ seedDevPublisher();
 
 const app = express();
 app.disable("x-powered-by");
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "8mb" }));
 
 const upload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, uploadDir),
-    filename: (_req, file, cb) => {
-      const ext = path.extname(file.originalname || "").toLowerCase();
-      cb(null, `${crypto.randomUUID()}${ext}`);
-    },
-  }),
+  storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     const ok = ["image/jpeg", "image/png", "image/gif", "image/webp"].includes(file.mimetype);
@@ -69,7 +64,7 @@ function normalizeNotes(input, { allowEmpty = false } = {}) {
   }
   return input.slice(0, 12).map((group) => ({
     title: String(group?.title || "更新说明").trim().slice(0, 40) || "更新说明",
-    content: sanitizeMarkdown(group?.content || ""),
+    content: sanitizeMarkdown(group?.content || group?.html || ""),
   }));
 }
 
@@ -105,13 +100,21 @@ function replaceArtifacts(releaseId, artifacts) {
   }
 }
 
-function getSoftwareOr404(id, user, res) {
+function wantsPreview(req) {
+  return String(req.query?.preview || "") === "1";
+}
+
+function manageScope(req) {
+  return isPublisherUser(req.user) && !wantsPreview(req);
+}
+
+function getSoftwareOr404(id, user, res, preview = false) {
   const row = db.prepare("SELECT * FROM software WHERE id = ?").get(Number(id));
   if (!row) {
     sendError(res, 404, "软件不存在");
     return null;
   }
-  if (row.archived && !isPublisherUser(user)) {
+  if (row.archived && (!isPublisherUser(user) || preview)) {
     sendError(res, 404, "软件不存在");
     return null;
   }
@@ -158,7 +161,7 @@ app.get("/api/me", requireUser, (req, res) => {
 });
 
 app.get("/api/software", requireUser, (req, res) => {
-  const canManage = isPublisherUser(req.user);
+  const canManage = manageScope(req);
   const q = String(req.query.q || "").trim();
   let rows = canManage
     ? db.prepare("SELECT * FROM software ORDER BY archived ASC, updated_at DESC").all()
@@ -196,8 +199,9 @@ app.post("/api/software", requireUser, requirePublisher, (req, res) => {
 });
 
 app.get("/api/software/:id", requireUser, (req, res) => {
-  const canManage = isPublisherUser(req.user);
-  const row = getSoftwareOr404(req.params.id, req.user, res);
+  const preview = wantsPreview(req);
+  const canManage = manageScope(req);
+  const row = getSoftwareOr404(req.params.id, req.user, res, preview);
   if (!row) return;
   res.json({
     ...serializeSoftware(row, { canManage }),
@@ -277,6 +281,66 @@ app.post("/api/software/:id/releases", requireUser, requirePublisher, (req, res)
   db.prepare("UPDATE software SET updated_at = ? WHERE id = ?").run(now, software.id);
   const row = db.prepare("SELECT * FROM release WHERE id = ?").get(result.lastInsertRowid);
   res.status(201).json(serializeRelease(row, { includeInternal: true }));
+});
+
+function visibleReleaseRows(softwareId, user, preview = false) {
+  const canManage = isPublisherUser(user) && !preview;
+  const rows = canManage
+    ? db.prepare("SELECT * FROM release WHERE software_id = ?").all(softwareId)
+    : db.prepare("SELECT * FROM release WHERE software_id = ? AND status = 'published'").all(softwareId);
+  rows.sort((a, b) => {
+    const byVersion = compareVersion(b.version, a.version);
+    if (byVersion !== 0) return byVersion;
+    return String(b.released_at || "").localeCompare(String(a.released_at || ""));
+  });
+  return { rows, canManage };
+}
+
+function sendHtmlDownload(res, filename, html) {
+  const base = `${safeFilename(filename)}.html`;
+  const ascii = base.replace(/[^\x20-\x7E]/g, "_") || "export.html";
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.setHeader("Content-Disposition", `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(base)}`);
+  res.send(html);
+}
+
+function collectExportReleases(software, user, preview, ids) {
+  const { rows, canManage } = visibleReleaseRows(software.id, user, preview);
+  if (!Array.isArray(ids) || ids.length === 0) return { releases: rows, canManage };
+  const wanted = new Set(ids.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0));
+  return { releases: rows.filter((row) => wanted.has(row.id)), canManage };
+}
+
+app.get("/api/releases/:id/export", requireUser, (req, res) => {
+  const preview = wantsPreview(req);
+  const row = db.prepare("SELECT * FROM release WHERE id = ?").get(Number(req.params.id));
+  if (!row) {
+    sendError(res, 404, "版本不存在");
+    return;
+  }
+  const software = getSoftwareOr404(row.software_id, req.user, res, preview);
+  if (!software) return;
+  if (row.status !== "published" && (!isPublisherUser(req.user) || preview)) {
+    sendError(res, 404, "版本不存在");
+    return;
+  }
+  const includeInternal = isPublisherUser(req.user) && !preview;
+  const html = buildReleaseHtml({ software, releases: [row], includeInternal });
+  sendHtmlDownload(res, `${software.name}-${row.version}`, html);
+});
+
+app.post("/api/software/:id/export", requireUser, (req, res) => {
+  const preview = wantsPreview(req);
+  const software = getSoftwareOr404(req.params.id, req.user, res, preview);
+  if (!software) return;
+  const { releases, canManage } = collectExportReleases(software, req.user, preview, req.body?.ids);
+  if (releases.length === 0) {
+    sendError(res, 400, "没有可导出的版本");
+    return;
+  }
+  const html = buildReleaseHtml({ software, releases, includeInternal: canManage });
+  const suffix = releases.length === 1 ? releases[0].version : `${releases.length}-releases`;
+  sendHtmlDownload(res, `${software.name}-${suffix}`, html);
 });
 
 app.get("/api/releases/:id", requireUser, (req, res) => {
@@ -398,20 +462,39 @@ app.put("/api/publishers", requireUser, requireAdmin, (req, res) => {
 });
 
 app.post("/api/uploads/image", requireUser, requirePublisher, (req, res) => {
-  upload.single("file")(req, res, (error) => {
-    if (error) {
+  const finish = async () => {
+    try {
+      if (req.file) {
+        res.status(201).json(saveImageBuffer(uploadDir, req.file.buffer, req.file.originalname));
+        return;
+      }
+      if (req.body?.data) {
+        const buffer = decodeImageData(req.body.data);
+        res.status(201).json(saveImageBuffer(uploadDir, buffer, req.body.name));
+        return;
+      }
+      if (req.body?.url) {
+        const buffer = await fetchImageBuffer(req.body.url);
+        res.status(201).json(saveImageBuffer(uploadDir, buffer, req.body.name || req.body.url));
+        return;
+      }
+      sendError(res, 400, "请选择图片文件，或传入 data / url");
+    } catch (error) {
       sendError(res, 400, error.message || "上传失败");
-      return;
     }
-    if (!req.file) {
-      sendError(res, 400, "请选择图片文件");
-      return;
-    }
-    res.status(201).json({
-      url: `/uploads/${req.file.filename}`,
-      name: req.file.originalname,
+  };
+
+  if (req.is("multipart/form-data")) {
+    upload.single("file")(req, res, (error) => {
+      if (error) {
+        sendError(res, 400, error.message || "上传失败");
+        return;
+      }
+      finish();
     });
-  });
+    return;
+  }
+  finish();
 });
 
 if (fs.existsSync(distDir)) {

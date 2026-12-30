@@ -31,6 +31,11 @@ async function authHeader() {
   return { Authorization: `Bearer ${await getAppToken()}` };
 }
 
+export function withPreview(path) {
+  if (!session.preview) return path;
+  return `${path}${path.includes("?") ? "&" : "?"}preview=1`;
+}
+
 export async function api(path, options = {}) {
   const headers = {
     ...(options.body && !(options.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
@@ -58,4 +63,39 @@ export async function uploadImage(file) {
   const body = new FormData();
   body.append("file", file);
   return api("/api/uploads/image", { method: "POST", body });
+}
+
+function filenameFromDisposition(header, fallback) {
+  const utf = String(header || "").match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf) return decodeURIComponent(utf[1]);
+  const plain = String(header || "").match(/filename="?([^"]+)"?/i);
+  return plain?.[1] || fallback;
+}
+
+export async function downloadApi(path, options = {}, fallbackName = "export.html") {
+  const headers = {
+    ...(options.body ? { "Content-Type": "application/json" } : {}),
+    ...(await authHeader()),
+    ...(options.headers || {}),
+  };
+  const res = await fetch(`${appBase()}${path}`, {
+    ...options,
+    headers,
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    const error = new Error(data.error || `请求失败 (${res.status})`);
+    error.status = res.status;
+    throw error;
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filenameFromDisposition(res.headers.get("Content-Disposition"), fallbackName);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }

@@ -73,16 +73,29 @@ export function normalizeAvatar(url) {
   return url.replace("{{RemoteURL}}", "");
 }
 
-function bearerToken(req) {
-  const header = req.headers.authorization || "";
+function pushToken(tokens, value) {
+  const token = String(value || "").trim();
+  if (token && !tokens.includes(token)) tokens.push(token);
+}
+
+function requestTokens(req) {
+  const tokens = [];
+  const header = String(req.headers.authorization || "").trim();
   if (header.toLowerCase().startsWith("bearer ")) {
-    return header.slice(7).trim();
+    pushToken(tokens, header.slice(7));
+  } else if (/^dt[aps]_/.test(header)) {
+    pushToken(tokens, header);
   }
-  const tokenHeader = req.headers.token;
-  if (typeof tokenHeader === "string" && tokenHeader.trim()) {
-    return tokenHeader.trim();
-  }
-  return "";
+  pushToken(tokens, req.headers.token);
+  return tokens;
+}
+
+function tokenKind(token) {
+  if (token.startsWith("dta_")) return "dta";
+  if (token.startsWith("dtp_")) return "dtp";
+  if (token.startsWith("dts_")) return "dts";
+  if (token.startsWith("dev:")) return "dev";
+  return "login";
 }
 
 async function lookupUser(token) {
@@ -101,18 +114,44 @@ async function lookupUser(token) {
     timeoutMs: 10_000,
   });
   const user = await client.getUserInfo();
+  if (!user?.userid) {
+    throw new Error("身份校验失败");
+  }
   cache.set(token, { user, expireAt: Date.now() + CACHE_MS });
   return user;
 }
 
+async function lookupUserFromRequest(req) {
+  const tokens = requestTokens(req);
+  if (!tokens.length) {
+    const error = new Error("未登录或令牌缺失");
+    error.status = 401;
+    throw error;
+  }
+
+  let lastError;
+  for (const token of tokens) {
+    try {
+      const user = await lookupUser(token);
+      return { user, token };
+    } catch (error) {
+      lastError = error;
+      console.error(
+        "[release-tracker] auth failed",
+        req.method,
+        req.originalUrl || req.path,
+        tokenKind(token),
+        error?.message || "身份校验失败",
+      );
+    }
+  }
+  throw lastError;
+}
+
 export async function requireUser(req, res, next) {
   try {
-    const token = bearerToken(req);
-    if (!token) {
-      res.status(401).json({ error: "未登录或令牌缺失" });
-      return;
-    }
-    req.user = await lookupUser(token);
+    const { user, token } = await lookupUserFromRequest(req);
+    req.user = user;
     req.token = token;
     next();
   } catch (error) {

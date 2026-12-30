@@ -1,14 +1,19 @@
 services:
   release-tracker:
-    image: "dootask/release-tracker:${APP_VERSION}"
+    image: node:22-alpine
+    working_dir: /app
+    command: ["node", "server/index.js"]
     restart: unless-stopped
     environment:
       - TZ=${TIMEZONE:-PRC}
+      - NODE_ENV=production
+      - PORT=3000
       - APP_ID=${APP_ID}
       - DOOTASK_SERVER=http://nginx
-      - DATA_DIR=/app/data
+      - DATA_DIR=/data
     volumes:
-      - release-tracker-data:/app/data
+      - ./app:/app
+      - release-tracker-data:/data
 
 volumes:
   release-tracker-data:

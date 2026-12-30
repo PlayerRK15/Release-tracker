@@ -46,6 +46,19 @@ after(async () => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
+test("token header can authenticate when bearer app token is invalid", async () => {
+  const res = await fetch(`${base}/api/me`, {
+    headers: {
+      Authorization: "Bearer dta_invalid_app_token",
+      Token: "dev:admin",
+    },
+  });
+  const data = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(data.userid, 1);
+  assert.equal(data.isAdmin, true);
+});
+
 test("viewer cannot create software", async () => {
   const { res } = await request("viewer", "/api/software", {
     method: "POST",
@@ -76,6 +89,11 @@ test("publisher can create software and draft, viewer cannot see draft", async (
   const viewerDetail = await request("viewer", `/api/software/${softwareId}`);
   assert.equal(viewerDetail.res.status, 200);
   assert.equal(viewerDetail.data.releases.length, 0);
+
+  const previewDetail = await request("publisher", `/api/software/${softwareId}?preview=1`);
+  assert.equal(previewDetail.res.status, 200);
+  assert.equal(previewDetail.data.releases.length, 0);
+  assert.equal(previewDetail.data.draftCount, 0);
 
   const viewerDraft = await request("viewer", `/api/releases/${draft.data.id}`);
   assert.equal(viewerDraft.res.status, 404);
@@ -175,6 +193,137 @@ test("openapi spec exposes query and edit commands", async () => {
   const yamlText = await yamlRes.text();
   assert.equal(yamlRes.status, 200);
   assert.match(yamlText, /release-update/);
+
+  const pathOps = [
+    spec.paths["/api/software/{id}"].get,
+    spec.paths["/api/software/{id}"].patch,
+    spec.paths["/api/software/{id}/releases"].post,
+    spec.paths["/api/releases/{id}"].get,
+    spec.paths["/api/releases/{id}"].patch,
+    spec.paths["/api/releases/{id}"].delete,
+    spec.paths["/api/releases/{id}/publish"].post,
+    spec.paths["/api/releases/{id}/unpublish"].post,
+    spec.paths["/api/releases/{id}/export"].get,
+    spec.paths["/api/software/{id}/export"].post,
+  ];
+  for (const operation of pathOps) {
+    const idParam = (operation.parameters || []).find((item) => item.name === "id" && item.in === "path");
+    assert.ok(idParam, `${operation.operationId} must declare inline path id`);
+    assert.equal(idParam.$ref, undefined);
+    assert.equal(idParam.required, true);
+  }
+});
+
+test("note images keep size attributes and markdown size syntax", async () => {
+  const created = await request("admin", "/api/software", {
+    method: "POST",
+    body: { name: "Image Size App" },
+  });
+  const draft = await request("admin", `/api/software/${created.data.id}/releases`, {
+    method: "POST",
+    body: {
+      version: "1.0.0",
+      notes: [
+        {
+          title: "图",
+          content: [
+            '<img src="/uploads/demo.png" alt="说明图片" width="400" />',
+            "![说明图片|320](/uploads/demo.png)",
+            "![说明图片](/uploads/demo.png){width=400}",
+            "![说明图片](/uploads/demo.png =280x)",
+            '<img src="/uploads/demo.png" style="width:400px" />',
+            "T1\n\n<table><tr><td width=\"400\">cell</td></tr></table>",
+          ].join("\n\n"),
+        },
+      ],
+      artifacts: [],
+    },
+  });
+  assert.equal(draft.res.status, 201);
+  const html = draft.data.notes[0].html;
+  assert.match(html, /width="400"/);
+  assert.match(html, /width="320"/);
+  assert.match(html, /width="280"/);
+  assert.match(html, /style="width:400px"/);
+  assert.match(html, /<td width="400">/);
+  assert.equal(html.includes("{width=400}"), false);
+  assert.equal(/<p>\s*<\/p>/.test(html), false);
+
+  const fromHtml = await request("admin", `/api/releases/${draft.data.id}`, {
+    method: "PATCH",
+    body: {
+      notes: [{ title: "图", html: '<img src="/uploads/demo.png" alt="说明图片" width="360" />' }],
+    },
+  });
+  assert.equal(fromHtml.res.status, 200);
+  assert.match(fromHtml.data.notes[0].html, /width="360"/);
+});
+
+test("image upload accepts json base64", async () => {
+  const png =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const uploaded = await request("publisher", "/api/uploads/image", {
+    method: "POST",
+    body: { data: png, name: "dot.png" },
+  });
+  assert.equal(uploaded.res.status, 201);
+  assert.match(uploaded.data.url, /^\/uploads\/.+\.png$/);
+
+  const missing = await request("publisher", "/api/uploads/image", {
+    method: "POST",
+    body: { name: "none.png" },
+  });
+  assert.equal(missing.res.status, 400);
+});
+
+async function download(role, pathname, options = {}) {
+  const res = await fetch(`${base}${pathname}`, {
+    ...options,
+    headers: { ...headers(role), ...(options.headers || {}) },
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
+  const text = await res.text();
+  return { res, text };
+}
+
+test("release export html hides drafts and internal notes from viewers", async () => {
+  const created = await request("admin", "/api/software", {
+    method: "POST",
+    body: { name: "导出验证软件", summary: "导出验证" },
+  });
+  const published = await request("admin", `/api/software/${created.data.id}/releases`, {
+    method: "POST",
+    body: {
+      version: "1.0.0",
+      notes: [{ title: "新功能", content: "公开说明" }],
+      internalNotes: [{ title: "内部说明", content: "仅发布人可见的内部变更" }],
+      artifacts: [{ platform: "windows", url: "https://example.com/export.exe" }],
+    },
+  });
+  await request("admin", `/api/releases/${published.data.id}/publish`, { method: "POST" });
+  const draft = await request("admin", `/api/software/${created.data.id}/releases`, {
+    method: "POST",
+    body: { version: "1.1.0", notes: [{ title: "草稿", content: "尚未发布" }], artifacts: [] },
+  });
+
+  const viewerDraft = await download("viewer", `/api/releases/${draft.data.id}/export`);
+  assert.equal(viewerDraft.res.status, 404);
+
+  const viewerOne = await download("viewer", `/api/releases/${published.data.id}/export`);
+  assert.equal(viewerOne.res.status, 200);
+  assert.match(viewerOne.res.headers.get("content-type") || "", /text\/html/);
+  assert.match(viewerOne.text, /公开说明/);
+  assert.equal(viewerOne.text.includes("仅发布人可见的内部变更"), false);
+  assert.equal(viewerOne.text.includes("尚未发布"), false);
+
+  const publisherBatch = await download("publisher", `/api/software/${created.data.id}/export`, {
+    method: "POST",
+    body: { ids: [published.data.id, draft.data.id] },
+  });
+  assert.equal(publisherBatch.res.status, 200);
+  assert.match(publisherBatch.text, /公开说明/);
+  assert.match(publisherBatch.text, /仅发布人可见的内部变更/);
+  assert.match(publisherBatch.text, /尚未发布/);
 });
 
 test("invalid installer url is rejected", async () => {

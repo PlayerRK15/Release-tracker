@@ -5,7 +5,7 @@
         <h1>{{ isNew ? "新增软件" : "编辑软件" }}</h1>
         <p>维护软件名称、图标和简介</p>
       </div>
-      <button class="btn ghost" @click="goBack">返回</button>
+      <button class="btn" @click="goBack">返回</button>
     </div>
 
     <div class="field">
@@ -20,7 +20,7 @@
       <label>图标</label>
       <div class="row">
         <img v-if="form.icon" class="icon" :src="assetUrl(form.icon)" alt="" />
-        <input type="file" accept="image/*" @change="onIcon" />
+        <FilePick label="上传图标" hint="支持 JPG / PNG / GIF / WEBP" @change="onIcon" />
       </div>
     </div>
     <div v-if="!isNew && admin" class="field">
@@ -38,6 +38,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import FilePick from "../components/FilePick.vue";
 import { api, assetUrl, uploadImage } from "../api.js";
 import { notify } from "../host.js";
 import { canManage, isAdmin } from "../session.js";
